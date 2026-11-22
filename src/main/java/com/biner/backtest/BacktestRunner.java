@@ -23,6 +23,7 @@ public class BacktestRunner implements CommandLineRunner {
 
     private final ReplayEngine replayEngine;
     private final MockExecutionService mockExecutionService;
+    private final com.biner.strategy.engine.StrategyEngine strategyEngine;
 
     // application.yml 파일에서 백테스트 설정을 주입받습니다.
     @Value("${backtest.symbol}")
@@ -56,6 +57,8 @@ public class BacktestRunner implements CommandLineRunner {
 
         // 4. 모든 리플레이가 끝난 후, 최종 결과 리포트를 출력합니다.
         mockExecutionService.printReport();
+        // 기계가 읽는 요약: 무포지션으로 진입을 검토한 봉 수 (기준선 진입 확률 계산용)
+        System.out.println("FLATBARS|" + strategyEngine.getFlatBarCount());
 
         // 5. 백테스트 완료 후 애플리케이션을 종료합니다.
         System.exit(0);

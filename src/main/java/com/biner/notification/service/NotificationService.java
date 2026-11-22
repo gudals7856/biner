@@ -50,9 +50,17 @@ public class NotificationService {
      */
     @Async("notificationTaskExecutor")
     public void sendErrorNotification(String errorMessage, Throwable ex) {
-        String text = String.format("🚨 [시스템 긴급 에러] 🚨\n- 내용: %s\n- 상세: %s", 
-                errorMessage, ex.getMessage());
+        String text = String.format("🚨 [시스템 긴급 에러] 🚨\n- 내용: %s\n- 상세: %s",
+                errorMessage, ex == null ? "-" : ex.getMessage());
         sendMessage(text);
+    }
+
+    /**
+     * 주문 실패, 보호 주문 미설정, 포지션 불일치처럼 사람이 확인해야 하는 상황을 알립니다.
+     */
+    @Async("notificationTaskExecutor")
+    public void sendAlert(String message) {
+        sendMessage("⚠️ [확인 필요] " + message);
     }
 
     /**
@@ -67,13 +75,10 @@ public class NotificationService {
         }
 
         try {
-            // 텔레그램 sendMessage API URL 생성
-            String url = String.format("https://api.telegram.org/bot%s/sendMessage?chat_id=%s&text=%s", 
-                    botToken, chatId, text);
-            
-            // WebClient를 사용하여 비동기 GET 요청 전송
+            // 본문에 줄바꿈·&·이모지가 들어가므로 쿼리 파라미터로 넘겨 인코딩되게 합니다.
             webClient.get()
-                    .uri(url)
+                    .uri("https://api.telegram.org/bot{token}/sendMessage?chat_id={chatId}&text={text}",
+                            botToken, chatId, text)
                     .retrieve()
                     .bodyToMono(String.class)
                     .block(); // 결과가 올 때까지 동기적으로 대기

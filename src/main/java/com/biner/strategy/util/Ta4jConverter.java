@@ -1,10 +1,10 @@
 package com.biner.strategy.util;
 
+import com.biner.common.util.Intervals;
 import com.biner.market.event.CandleClosedEvent;
 import org.ta4j.core.Bar;
 import org.ta4j.core.BaseBar;
 
-import java.time.Duration;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 
@@ -29,7 +29,7 @@ public class Ta4jConverter {
         // BaseBar 객체를 생성하여 반환합니다.
         // BaseBar는 Bar 인터페이스의 기본 구현체입니다.
         return new BaseBar(
-                Duration.ofMinutes(5), // 캔들의 시간 간격 (현재 5분봉으로 고정되어 있으나, 동적으로 변경 가능)
+                Intervals.toDuration(event.interval()), // 캔들의 시간 간격 (이벤트의 interval 기준)
                 endTime,               // 캔들 종료 시간
                 event.open(),          // 시가
                 event.high(),          // 고가

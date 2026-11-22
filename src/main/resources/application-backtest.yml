@@ -11,6 +11,6 @@ logging:
 # --- 백테스트 실행 정보 ---
 backtest:
   symbol: "BTCUSDT"
-  timeframe: "1m" # 백테스트할 시간봉
-  start-time: "2026-06-28T01:49:00Z"
+  timeframe: "5m" # 백테스트할 시간봉
+  start-time: "2026-01-28T01:49:00Z"
   end-time: "9999-12-31T23:59:59Z"

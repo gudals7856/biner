@@ -1,5 +1,6 @@
 package com.biner.market.config;
 
+import com.biner.common.config.TradingProperties;
 import com.biner.market.websocket.BinanceKlineWebSocketHandler;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -15,10 +16,10 @@ import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 
 /**
  * 바이낸스 실시간 시세(Kline/Candlestick) 데이터 수신을 위한 WebSocket 연결을 설정하는 클래스입니다.
- * 이 설정은 'backtest' 프로필이 활성화되지 않았을 때만 동작합니다.
+ * 실시간 매매 모드에서만 동작합니다. (backtest, dataloader 프로필에서는 연결하지 않음)
  */
 @Configuration
-@Profile("!backtest") // 'backtest' 프로필이 아닐 때만 이 설정 파일을 활성화합니다.
+@Profile("!backtest & !dataloader")
 @RequiredArgsConstructor
 public class MarketWebSocketConfig {
 
@@ -28,8 +29,11 @@ public class MarketWebSocketConfig {
     @Value("${binance.kline.interval:1m}")
     private String klineInterval;
 
-    // WebSocket 기본 URL 템플릿. %s 부분은 'btcusdt@kline_1m'과 같은 스트림 이름으로 대체됩니다.
-    private static final String BINANCE_WS_URL_TEMPLATE = "wss://stream.binance.com:9443/ws/%s";
+    // 선물 시세 웹소켓 주소. 주문을 보내는 시장(testnet/운영)과 같은 곳이어야 지표와 체결가가 일치합니다.
+    @Value("${binance.ws.market-stream-url:wss://stream.binancefuture.com/ws}")
+    private String marketStreamUrl;
+
+    private final TradingProperties tradingProperties;
 
     // WebSocket 서버로부터 메시지를 수신하고 처리할 핸들러
     private final BinanceKlineWebSocketHandler klineWebSocketHandler;
@@ -49,10 +53,9 @@ public class MarketWebSocketConfig {
     @EventListener(ApplicationReadyEvent.class)
     public void connectToBinanceWebSocket() {
         try {
-            // 설정된 시간봉 값으로 전체 WebSocket URL을 동적으로 생성합니다.
-            // 현재는 "btcusdt" 심볼을 사용합니다.
-            String streamName = String.format("btcusdt@kline_%s", klineInterval);
-            String webSocketUrl = String.format(BINANCE_WS_URL_TEMPLATE, streamName);
+            String symbol = tradingProperties.getGeneral().getSymbol().toLowerCase();
+            String streamName = String.format("%s@kline_%s", symbol, klineInterval);
+            String webSocketUrl = marketStreamUrl + "/" + streamName;
 
             log.info("실시간 모드: 바이낸스 WebSocket 연결을 시작합니다. URL: {}", webSocketUrl);
 

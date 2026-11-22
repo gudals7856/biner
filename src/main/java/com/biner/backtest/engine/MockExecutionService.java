@@ -12,7 +12,9 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 
 /**
  * [재작성] 백테스트 시 가상 주문을 처리하고 자산을 관리하는 모의 체결 서비스입니다.
@@ -40,6 +42,10 @@ public class MockExecutionService {
     // --- 통계 변수 ---
     private int tradeCount;
     private int winCount;
+    private BigDecimal totalFees;
+    private BigDecimal grossPnl; // 수수료 차감 전 손익 합계 (슬리피지는 포함)
+    // 청산 사유별 [횟수, 손익 합계(수수료 제외)]
+    private final Map<String, BigDecimal[]> exitStats = new TreeMap<>();
     private BigDecimal peakBalance;
     private BigDecimal maxDrawdown;
 
@@ -57,6 +63,9 @@ public class MockExecutionService {
         dcaCount = 0;
         tradeCount = 0;
         winCount = 0;
+        totalFees = BigDecimal.ZERO;
+        grossPnl = BigDecimal.ZERO;
+        exitStats.clear();
         peakBalance = initialBalance;
         maxDrawdown = BigDecimal.ZERO;
         log.info("백테스트 상태가 초기화되었습니다. 시작 잔고: ${}", initialBalance);
@@ -96,9 +105,11 @@ public class MockExecutionService {
 
     private void openPosition(TradeSignal signal) {
         BigDecimal executionPrice = applySlippage(signal.price(), signal.type());
-        BigDecimal positionValue = currentBalance.multiply(signal.amount()); // 신규 진입은 signal.amount() 사용 (보통 고정값)
+        // 증거금 = 잔고 x 비중, 포지션 규모 = 증거금 x 레버리지 (실매매 PositionService와 같은 방식)
+        BigDecimal positionValue = currentBalance.multiply(signal.amount()).multiply(leverage());
         BigDecimal fee = positionValue.multiply(feeRate);
         currentBalance = currentBalance.subtract(fee);
+        totalFees = totalFees.add(fee);
 
         Position.PositionSide side = (signal.type() == TradeSignal.SignalType.LONG) ? Position.PositionSide.LONG : Position.PositionSide.SHORT;
         BigDecimal coinAmount = positionValue.divide(executionPrice, 8, RoundingMode.HALF_UP);
@@ -122,9 +133,10 @@ public class MockExecutionService {
 
         BigDecimal executionPrice = applySlippage(signal.price(), signal.type());
         // [버그 수정] tradingProperties가 아닌, StrategyEngine이 계산해준 signal.amount()를 사용합니다.
-        BigDecimal positionValue = currentBalance.multiply(signal.amount());
+        BigDecimal positionValue = currentBalance.multiply(signal.amount()).multiply(leverage());
         BigDecimal fee = positionValue.multiply(feeRate);
         currentBalance = currentBalance.subtract(fee);
+        totalFees = totalFees.add(fee);
 
         BigDecimal addedCoinAmount = positionValue.divide(executionPrice, 8, RoundingMode.HALF_UP);
 
@@ -151,6 +163,11 @@ public class MockExecutionService {
         BigDecimal fee = executionPrice.multiply(amount).multiply(feeRate);
         currentBalance = currentBalance.add(pnl).subtract(fee);
         tradeCount++;
+        totalFees = totalFees.add(fee);
+        grossPnl = grossPnl.add(pnl);
+        BigDecimal[] stat = exitStats.computeIfAbsent(reason, k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+        stat[0] = stat[0].add(BigDecimal.ONE);
+        stat[1] = stat[1].add(pnl);
 
         if (pnl.compareTo(BigDecimal.ZERO) > 0) {
             winCount++;
@@ -163,6 +180,10 @@ public class MockExecutionService {
 
         currentPosition = null;
         dcaCount = 0;
+    }
+
+    private BigDecimal leverage() {
+        return BigDecimal.valueOf(tradingProperties.getGeneral().getLeverage());
     }
 
     private BigDecimal applySlippage(BigDecimal price, TradeSignal.SignalType type) {
@@ -193,11 +214,21 @@ public class MockExecutionService {
         System.out.println("📊 백테스트 결과 리포트");
         System.out.println("==================================================");
         System.out.println("💰 초기 자본금      : $" + initialBalance);
+        System.out.println("⚙️ 레버리지         : " + tradingProperties.getGeneral().getLeverage() + "x");
         System.out.println("💵 최종 잔고        : $" + currentBalance.setScale(2, RoundingMode.HALF_UP));
         System.out.println("📈 총 투자수익률(ROI) : " + roi.setScale(2, RoundingMode.HALF_UP) + "%");
         System.out.println("📉 최대 낙폭(MDD)    : " + maxDrawdown.multiply(new BigDecimal("100")).setScale(2, RoundingMode.HALF_UP) + "%");
         System.out.println("✅ 승률             : " + String.format("%.2f", winRate) + "%");
         System.out.println("🔄 총 거래 횟수     : " + tradeCount);
+        System.out.println("💸 수수료 합계       : $" + totalFees.setScale(2, RoundingMode.HALF_UP));
+        System.out.println("--- 청산 사유별 (손익은 수수료 제외) ---");
+        // 기계가 읽는 요약: ROI% | MDD% | 승률% | 거래수 | 수수료 | 수수료 전 손익
+        System.out.println("RESULT|" + roi.setScale(4, RoundingMode.HALF_UP) + "|"
+                + maxDrawdown.multiply(new BigDecimal("100")).setScale(4, RoundingMode.HALF_UP) + "|"
+                + String.format("%.4f", winRate) + "|" + tradeCount + "|"
+                + totalFees.setScale(4, RoundingMode.HALF_UP) + "|" + grossPnl.setScale(4, RoundingMode.HALF_UP));
+        exitStats.forEach((reason, stat) -> System.out.println(
+                "EXIT|" + reason + "|" + stat[0].intValue() + "|" + stat[1].setScale(2, RoundingMode.HALF_UP)));
         System.out.println("==================================================\n");
     }
 }

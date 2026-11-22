@@ -32,6 +32,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -48,8 +49,18 @@ public class StrategyEngine {
     private final BollingerStrategyFactory bollingerStrategyFactory;
     private final TradingProperties tradingProperties;
 
+    // 백테스트 강제청산 판정용 유지증거금률 (바이낸스 BTCUSDT 최저 구간 0.4%)
+    private static final BigDecimal MAINTENANCE_MARGIN_RATE = new BigDecimal("0.004");
+
     // 심볼(코인)별 캔들 데이터(BarSeries)를 저장하는 맵. 동시성 문제 방지를 위해 ConcurrentHashMap 사용.
     private final Map<String, BarSeries> seriesMap = new ConcurrentHashMap<>();
+
+    // random 진입 모드용 난수 생성기 (시드 고정으로 재현 가능)
+    private Random random;
+
+    // 무포지션 상태로 진입 여부를 검토한 봉 수 (무작위 기준선의 진입 확률을 맞추는 데 사용)
+    @lombok.Getter
+    private long flatBarCount = 0;
 
     /**
      * 캔들 마감 이벤트(CandleClosedEvent)를 수신하여 전략 분석을 시작하는 메인 리스너입니다.
@@ -62,7 +73,7 @@ public class StrategyEngine {
 
         // 1. 해당 심볼의 BarSeries를 가져오거나, 없으면 새로 생성합니다.
         BarSeries series = seriesMap.computeIfAbsent(symbol, k -> {
-            BaseBarSeries newSeries = new BaseBarSeries(symbol + "_1m");
+            BaseBarSeries newSeries = new BaseBarSeries(symbol + "_" + event.interval());
             newSeries.setMaximumBarCount(tradingProperties.getGeneral().getMaxBarCount());
             return newSeries;
         });
@@ -70,9 +81,11 @@ public class StrategyEngine {
         // 2. 새로 도착한 캔들 데이터를 ta4j 형식으로 변환하여 BarSeries에 추가합니다.
         series.addBar(Ta4jConverter.convert(event));
 
-        // 3. 지표 계산에 필요한 최소한의 캔들(200개)이 쌓일 때까지 대기합니다.
-        if (series.getBarCount() < 200) { // 200 이평선 계산을 위해 최소 200개 캔들 필요
-            log.info("캔들 데이터 수집 중... [{}]: {}/200개", symbol, series.getBarCount());
+        // 3. 지표 계산에 필요한 최소한의 캔들이 쌓일 때까지 대기합니다. (장기 SMA 기간, 최대 보관 개수 이내)
+        int requiredBars = Math.min(tradingProperties.getStrategy().getLongTermSmaPeriod(),
+                tradingProperties.getGeneral().getMaxBarCount());
+        if (series.getBarCount() < requiredBars) {
+            log.info("캔들 데이터 수집 중... [{}]: {}/{}개", symbol, series.getBarCount(), requiredBars);
             return;
         }
 
@@ -99,6 +112,20 @@ public class StrategyEngine {
      * 신규 포지션(LONG) 진입 조건을 '점수제'로 판단하여 매수 신호를 발생시킵니다.
      */
     private void handleNewPosition(String symbol, BarSeries series, CandleClosedEvent currentCandle) {
+        flatBarCount++;
+
+        // 비교 기준선: 지표와 무관하게 정해진 확률로 진입합니다. 청산 로직은 지표 전략과 동일합니다.
+        if ("random".equalsIgnoreCase(tradingProperties.getStrategy().getEntryMode())) {
+            if (random == null) {
+                random = new Random(tradingProperties.getStrategy().getRandomSeed());
+            }
+            if (random.nextDouble() < tradingProperties.getStrategy().getRandomEntryProbability()) {
+                eventPublisher.publishEvent(new TradeSignal(symbol, TradeSignal.SignalType.LONG, currentCandle.close(),
+                        tradingProperties.getDca().getBaseEntryPercent(), "무작위 진입 (기준선)"));
+            }
+            return;
+        }
+
         // 필수 조건: 상승 추세
         if (!isUptrend(series)) {
             log.debug("지표 상태 [{}]: 상승추세=false. 진입 조건 미충족.", symbol);
@@ -120,8 +147,8 @@ public class StrategyEngine {
               symbol, score, isGoldenCross, isOversold, touchesLowerBand);
         }
 
-        // 필수 조건(상승추세)을 만족하고, 선택 조건 3개 중 2개 이상 만족 시 진입
-        if (score >= 2) {
+        // 필수 조건(상승추세)을 만족하고, 선택 조건 3개 중 min-entry-score개 이상 만족 시 진입
+        if (score >= tradingProperties.getStrategy().getMinEntryScore()) {
             TradeSignal signal = new TradeSignal(
               symbol,
               TradeSignal.SignalType.LONG,
@@ -146,6 +173,7 @@ public class StrategyEngine {
         }
 
         // 0. (최우선) 최대 물타기 횟수에 도달한 경우, 본전 탈출을 최우선으로 시도합니다.
+        //    물타기가 꺼져 있으면 이 상태에 도달하지 않습니다.
         if (position.isMaxDcaReached()) {
             if (currentCandle.close().compareTo(position.getEntryPrice()) >= 0) {
                 log.debug("🚨 최대 물타기 포지션 본전 탈출 조건 충족!");
@@ -160,8 +188,10 @@ public class StrategyEngine {
             return; // 청산 신호가 발생했으면 물타기 로직은 실행하지 않음
         }
 
-        // 2. 청산 신호가 없다면, 물타기(DCA) 조건을 검토합니다.
-        // checkForDcaSignal(position, series, currentCandle); // 물타기 기능 비활성화
+        // 2. 청산 신호가 없다면, 물타기(DCA) 조건을 검토합니다. (trading.dca.enabled)
+        if (tradingProperties.getDca().isEnabled()) {
+            checkForDcaSignal(position, series, currentCandle);
+        }
     }
 
 
@@ -173,6 +203,18 @@ public class StrategyEngine {
         if (position.getSide() == Position.PositionSide.LONG) {
             BigDecimal stopLossPrice = entryPrice.multiply(BigDecimal.ONE.subtract(tradingProperties.getRiskManagement().getStopLossPercent()));
             BigDecimal takeProfitPrice = entryPrice.multiply(BigDecimal.ONE.add(tradingProperties.getRiskManagement().getTakeProfitPercent()));
+
+            // 레버리지가 높아 손절가보다 강제청산가가 먼저 오는 경우, 강제청산으로 처리합니다.
+            int leverage = tradingProperties.getGeneral().getLeverage();
+            if (leverage > 1) {
+                BigDecimal liquidationPrice = entryPrice.multiply(BigDecimal.ONE
+                        .subtract(BigDecimal.ONE.divide(BigDecimal.valueOf(leverage), 8, RoundingMode.HALF_UP))
+                        .add(MAINTENANCE_MARGIN_RATE));
+                if (liquidationPrice.compareTo(stopLossPrice) >= 0 && low.compareTo(liquidationPrice) <= 0) {
+                    createAndPublishExitSignal(position, liquidationPrice, "강제청산: 증거금 부족 (" + leverage + "배)");
+                    return true;
+                }
+            }
 
             if (low.compareTo(stopLossPrice) <= 0) {
                 createAndPublishExitSignal(position, stopLossPrice, "손절: Hard Stop-Loss");
@@ -194,36 +236,30 @@ public class StrategyEngine {
         BigDecimal currentPrice = currentCandle.close();
         BigDecimal entryPrice = position.getEntryPrice();
 
+        var toggles = tradingProperties.getStrategy();
+
         // 현재가가 평단가보다 높은 경우, 익절 조건만 확인
         if (currentPrice.compareTo(entryPrice) > 0) {
-            // ================== 익절(Take-Profit) 로직 ==================
-//            // 전략 1: RSI가 과매수 구간에서 벗어났을 때 익절 (추천)
-//            if (isRsiExitingOverbought(series)) {
-//                createAndPublishExitSignal(position, currentPrice, "익절: RSI 과매수 이탈");
-//                return true;
-//            }
-
-            // 전략 2: 볼린저 밴드 상단 밖에서 복귀
-            if (isPriceExitingUpperBand(series)) {
+            if (toggles.isRsiTakeProfitEnabled() && isRsiExitingOverbought(series)) {
+                createAndPublishExitSignal(position, currentPrice, "익절: RSI 과매수 이탈");
+                return true;
+            }
+            if (toggles.isBollingerTakeProfitEnabled() && isPriceExitingUpperBand(series)) {
                 createAndPublishExitSignal(position, currentPrice, "익절: 볼린저 밴드 복귀");
                 return true;
             }
         }
-//        // 현재가가 평단가보다 낮은 경우, 손절 조건만 확인
-//        else if (currentPrice.compareTo(entryPrice) < 0) {
-//            // ================== 손절(Stop-Loss) 로직 ==================
-//            // 전략 1: MACD 데드크로스 발생 시 손절 (추천)
-//            if (isMacdDeadCross(series)) {
-//                createAndPublishExitSignal(position, currentPrice, "손절: MACD 데드크로스");
-//                return true;
-//            }
-//
-//            // 전략 2: 가격이 기준선(Kijun-sen) 아래로 마감될 때 손절 (강력 추천 - 트레일링 스탑)
-//            if (isPriceBelowKijunSen(series)) {
-//                createAndPublishExitSignal(position, currentPrice, "손절: 기준선 하향 이탈");
-//                return true;
-//            }
-//        }
+        // 현재가가 평단가보다 낮은 경우, 손절 조건만 확인
+        else if (currentPrice.compareTo(entryPrice) < 0) {
+            if (toggles.isMacdStopLossEnabled() && isMacdDeadCross(series)) {
+                createAndPublishExitSignal(position, currentPrice, "손절: MACD 데드크로스");
+                return true;
+            }
+            if (toggles.isKijunStopLossEnabled() && isPriceBelowKijunSen(series)) {
+                createAndPublishExitSignal(position, currentPrice, "손절: 기준선 하향 이탈");
+                return true;
+            }
+        }
         return false;
     }
 
@@ -257,8 +293,9 @@ public class StrategyEngine {
             boolean touchesLowerBand = touchesLowerBand(series, currentCandle);
             if(isOversold && touchesLowerBand) {
                 // 물타기 횟수가 늘어날수록 비중을 줄입니다. (2차: 1/2, 3차: 1/3, 4차: 1/4)
+                // dcaCount는 지금까지의 진입 횟수(최초 진입=1)이므로, 이번 회차는 dcaCount + 1 입니다.
                 BigDecimal dcaAmount = tradingProperties.getDca().getBaseEntryPercent()
-                        .divide(BigDecimal.valueOf(dcaCount), 8, RoundingMode.HALF_UP);
+                        .divide(BigDecimal.valueOf(dcaCount + 1L), 8, RoundingMode.HALF_UP);
 
                 TradeSignal dcaSignal = new TradeSignal(
                     position.getSymbol(),
@@ -306,8 +343,11 @@ public class StrategyEngine {
         IchimokuKijunSenIndicator kijunSen = new IchimokuKijunSenIndicator(series, tradingProperties.getIchimoku().getKijunSenPeriod());
         boolean isShortTermUptrend = tenkanSen.getValue(series.getEndIndex()).isGreaterThanOrEqual(kijunSen.getValue(series.getEndIndex()));
 
-        // 2. (NEW) 장기 추세 필터: 200주기 이동평균선
-        SMAIndicator longTermSma = new SMAIndicator(new ClosePriceIndicator(series), 200);
+        // 2. 장기 추세 필터: 장기 이동평균선 (trading.strategy.long-term-sma-filter-enabled)
+        if (!tradingProperties.getStrategy().isLongTermSmaFilterEnabled()) {
+            return isShortTermUptrend;
+        }
+        SMAIndicator longTermSma = new SMAIndicator(new ClosePriceIndicator(series), tradingProperties.getStrategy().getLongTermSmaPeriod());
         boolean isLongTermUptrend = series.getLastBar().getClosePrice().isGreaterThan(longTermSma.getValue(series.getEndIndex()));
 
         // 두 조건을 모두 만족해야만 진짜 상승 추세로 인정

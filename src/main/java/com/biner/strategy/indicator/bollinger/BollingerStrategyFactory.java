@@ -1,5 +1,7 @@
 package com.biner.strategy.indicator.bollinger;
 
+import com.biner.common.config.TradingProperties;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.ta4j.core.BarSeries;
 
@@ -9,7 +11,10 @@ import org.ta4j.core.BarSeries;
  * 이를 통해 각 전략 객체는 자신만의 지표(Indicator)를 캐싱하여 성능을 최적화할 수 있습니다.
  */
 @Component
+@RequiredArgsConstructor
 public class BollingerStrategyFactory {
+
+  private final TradingProperties tradingProperties;
 
   /**
    * 요청된 시간 간격(interval)과 시계열 데이터(series)에 맞는 볼린저 밴드 전략 객체를 '새로 생성'하여 반환합니다.
@@ -25,8 +30,10 @@ public class BollingerStrategyFactory {
       case "5m":
         return new FiveMinuteBollingerStrategy(series);
       default:
-        // 지원하지 않는 타임프레임이 요청되면 예외를 발생시켜 문제를 즉시 알립니다.
-        throw new IllegalArgumentException("지원하지 않는 볼린저 밴드 전략 타임프레임입니다: " + interval);
+        // 그 밖의 시간봉(1h, 4h 등)은 application.yml의 trading.bollinger 설정값을 사용합니다.
+        return new ConfiguredBollingerStrategy(series, interval,
+            tradingProperties.getBollinger().getBarCount(),
+            tradingProperties.getBollinger().getDeviationMultiplier());
     }
   }
 }

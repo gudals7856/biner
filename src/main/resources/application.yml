@@ -37,6 +37,11 @@ binance:
     url: https://testnet.binancefuture.com # 또는 실제 운영 시: https://fapi.binance.com
     key: ${BINANCE_API_KEY:dummy_key_for_local_test}
     secret: ${BINANCE_API_SECRET:dummy_secret_for_local_test}
+  ws:
+    # 선물 웹소켓 주소. 주문을 보내는 시장(testnet/운영)과 반드시 같은 곳의 시세를 받아야 합니다.
+    # testnet: wss://stream.binancefuture.com/ws  /  운영: wss://fstream.binance.com/ws
+    market-stream-url: wss://stream.binancefuture.com/ws
+    user-stream-url: wss://stream.binancefuture.com/ws
   kline:
     interval: "1m" # 실시간 구독할 캔들 시간봉
 
@@ -48,6 +53,20 @@ trading:
   general:
     max-bar-count: 200
     leverage: 1 # 원하는 레버리지 배율로 수정 (예: 5배)
+    symbol: BTCUSDT
+    price-scale: 1    # 가격 소수점 자리수 (tickSize 0.1)
+    quantity-scale: 3 # 수량 소수점 자리수 (stepSize 0.001)
+  strategy:
+    entry-mode: indicator # indicator: 지표 전략 / random: 무작위 진입 (비교 기준선, 백테스트용)
+    random-entry-probability: 0.01 # random 모드: 무포지션 봉마다 진입 확률
+    random-seed: 42
+    min-entry-score: 2 # 진입 선택조건 3개(골든크로스, RSI 과매도, BB 하단) 중 최소 충족 개수
+    long-term-sma-filter-enabled: true # 진입 필수조건: 종가 > SMA(long-term-sma-period)
+    long-term-sma-period: 200
+    bollinger-take-profit-enabled: true # 익절: BB 상단 밖에서 안으로 복귀
+    rsi-take-profit-enabled: false      # 익절: RSI 과매수 이탈
+    macd-stop-loss-enabled: false       # 손절: MACD 데드크로스
+    kijun-stop-loss-enabled: false      # 손절: 기준선 하향 이탈
   ichimoku:
     tenkan-sen-period: 9
     kijun-sen-period: 26
@@ -63,9 +82,16 @@ trading:
     bar-count: 20
     deviation-multiplier: 2.0
   dca:
+    enabled: false # 물타기 사용 여부 (false면 본전 탈출 로직도 동작하지 않음)
     base-entry-percent: "0.20"
     dca-drop-percent: "0.015"
     max-count: 4
+
+# --- 데이터 로더 설정 (dataloader 프로필) ---
+dataloader:
+  file-path: BTCUSDT_5m_futures_since_2025-01-01.xlsx
+  symbol: BTCUSDT
+  timeframe: 5m
 
 # --- 안정성 관련 설정 ---
 resilience4j:

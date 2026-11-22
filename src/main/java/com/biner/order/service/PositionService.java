@@ -2,6 +2,7 @@ package com.biner.order.service;
 
 import com.biner.account.service.AccountService;
 import com.biner.common.config.TradingProperties;
+import com.biner.notification.service.NotificationService;
 import com.biner.order.client.BinanceFuturesClient;
 import com.biner.order.domain.Position;
 import com.biner.order.event.OrderFilledEvent;
@@ -38,6 +39,7 @@ public class PositionService {
     private final ApplicationEventPublisher eventPublisher;
     private final AccountService accountService; // 계좌 정보 조회를 위한 서비스
     private final TradingProperties tradingProperties; // 외부 설정 주입
+    private final NotificationService notificationService;
 
     private static final String QUOTE_ASSET = "USDT"; // 견적 자산 (주문 수량 계산 기준)
 
@@ -79,7 +81,8 @@ public class PositionService {
 
                 Position position = existingPositionOpt.get();
                 String side = (signal.type() == TradeSignal.SignalType.CLOSE_LONG) ? "SELL" : "BUY";
-                eventPublisher.publishEvent(new PlaceOrderEvent(signal.symbol(), side, "MARKET", position.getAmount(), null));
+                // reduceOnly: 이미 손절/익절로 청산된 직후라도 반대 포지션을 새로 열지 않도록 합니다.
+                eventPublisher.publishEvent(PlaceOrderEvent.marketClose(signal.symbol(), side, position.getAmount()));
                 log.info("포지션 청산 주문 실행 이벤트 발행: {} {} {}", side, position.getAmount(), signal.symbol());
             }
             // 신규 진입 또는 물타기 신호 처리
@@ -119,11 +122,14 @@ public class PositionService {
         }
 
         BigDecimal investmentAmount = availableBalance.multiply(signal.amount());
-        BigDecimal quantity = investmentAmount.divide(signal.price(), 3, RoundingMode.DOWN);
-        log.info("주문 수량 계산 완료: 잔고 {} USDT * 비율 {}% = {} USDT / 현재가 {} = {}개",
+        BigDecimal quantity = investmentAmount
+                .multiply(BigDecimal.valueOf(tradingProperties.getGeneral().getLeverage()))
+                .divide(signal.price(), tradingProperties.getGeneral().getQuantityScale(), RoundingMode.DOWN);
+        log.info("주문 수량 계산 완료: 잔고 {} USDT * 비율 {}% = 증거금 {} USDT x {}배 / 현재가 {} = {}개",
                 availableBalance.setScale(2, RoundingMode.DOWN),
                 signal.amount().multiply(BigDecimal.valueOf(100)),
                 investmentAmount.setScale(2, RoundingMode.DOWN),
+                tradingProperties.getGeneral().getLeverage(),
                 signal.price(),
                 quantity);
 
@@ -140,7 +146,7 @@ public class PositionService {
         }
 
         String side = (targetSide == Position.PositionSide.LONG) ? "BUY" : "SELL";
-        eventPublisher.publishEvent(new PlaceOrderEvent(signal.symbol(), side, "MARKET", quantity, null));
+        eventPublisher.publishEvent(PlaceOrderEvent.marketOpen(signal.symbol(), side, quantity));
         log.info("시장가 주문 실행 이벤트 발행: {} {} {}", side, quantity, signal.symbol());
     }
 
@@ -161,8 +167,12 @@ public class PositionService {
             if (existing.getSide() != event.side()) {
                 existing.close();
                 log.info("포지션 청산 완료: {}", existing);
-                // OCO 주문 설정을 위한 이벤트를 발행하지 않음
                 positionRepository.save(existing);
+
+                // 손절이 체결됐다면 익절 주문이(또는 그 반대가) 남아 있으므로 정리합니다.
+                String cancelResponse = binanceClient.cancelAllOpenOrders(event.symbol());
+                log.info("청산 후 남은 보호 주문 취소: {}", cancelResponse);
+                notificationService.sendTradeNotification(existing, "포지션 청산 (체결가 " + event.avgPrice() + ")");
             }
             // 물타기 로직 (같은 방향 주문 체결 시)
             else {
@@ -176,6 +186,7 @@ public class PositionService {
                 log.info("DCA 처리 완료. 포지션 정보 업데이트: {}", existing);
 
                 Position savedPosition = positionRepository.save(existing);
+                notificationService.sendTradeNotification(savedPosition, "물타기 체결 " + newDcaCount + "회차");
                 eventPublisher.publishEvent(new PositionChangedEvent(savedPosition));
                 log.info("포지션 변경 이벤트 발행. OCO 주문 설정이 요청됩니다.");
             }
@@ -193,6 +204,7 @@ public class PositionService {
             log.info("신규 포지션 생성: {}", newPosition);
 
             Position savedPosition = positionRepository.save(newPosition);
+            notificationService.sendTradeNotification(savedPosition, "신규 진입");
             eventPublisher.publishEvent(new PositionChangedEvent(savedPosition));
             log.info("포지션 변경 이벤트 발행. OCO 주문 설정이 요청됩니다.");
         }

@@ -123,4 +123,12 @@ public class Position {
             this.isMaxDcaReached = true;
         }
     }
+
+    /**
+     * 거래소에서 조회한 실제 값으로 평단과 수량을 맞춥니다. (재연결 후 포지션 대조용)
+     */
+    public void syncFromExchange(BigDecimal entryPrice, BigDecimal amount) {
+        this.entryPrice = entryPrice;
+        this.amount = amount;
+    }
 }
