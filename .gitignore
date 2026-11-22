@@ -4,3 +4,8 @@
 /build/classes/java/main/
 /build/classes/java/test/
 /.idea
+# 로컬 전용 (비밀값, 실행 로그, 빌드 산출물, macOS 파일)
+.env
+logs/
+out/
+.DS_Store
