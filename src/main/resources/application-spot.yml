@@ -7,6 +7,13 @@
 #   2) testnet + dry-run=false : 실제 주문 흐름 확인 (https://testnet.binance.vision 에서 키 발급)
 #   3) 운영 url + 소액 + dry-run=false
 # ===================================================================
+spring:
+  autoconfigure:
+    # 현물 봇은 Redis 를 쓰지 않으므로 서버에 Redis 없이 띄울 수 있게 끕니다.
+    exclude:
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+
 spot-trend:
   symbol: BTCUSDT
   base-asset: BTC

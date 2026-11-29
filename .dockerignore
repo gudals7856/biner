@@ -1,0 +1,11 @@
+.env
+.git
+.gradle
+.idea
+build
+out
+logs
+experiments
+*.xlsx
+hs_err_pid*.log
+.DS_Store

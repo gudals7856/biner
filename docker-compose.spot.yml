@@ -1,0 +1,45 @@
+# 현물 일봉 추세추종 봇 운영용 (서버에서 사용)
+#   docker compose -f docker-compose.spot.yml up -d --build
+# 값은 같은 폴더의 .env 에서 읽습니다. (DB_PASSWORD, BINANCE_SPOT_API_KEY/SECRET, SPOT_TREND_DRY_RUN, TELEGRAM_*)
+services:
+  db:
+    image: timescale/timescaledb:latest-pg14
+    container_name: biner-spot-db
+    environment:
+      POSTGRES_USER: biner
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?.env 에 DB_PASSWORD 를 설정하세요}
+      POSTGRES_DB: trading_db
+    volumes:
+      - spot_db_data:/var/lib/postgresql/data
+    # 포트를 외부에 열지 않습니다. (봇 컨테이너만 내부 네트워크로 접속)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U biner -d trading_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  bot:
+    build: .
+    container_name: biner-spot-bot
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      SPRING_PROFILES_ACTIVE: spot
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/trading_db
+      SPRING_DATASOURCE_USERNAME: biner
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+      SERVER_PORT: "0"
+    volumes:
+      - ./logs:/app/logs
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  spot_db_data:
