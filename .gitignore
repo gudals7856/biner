@@ -9,3 +9,7 @@
 logs/
 out/
 .DS_Store
+
+# 백테스트 실험 결과 (로컬 전용)
+experiments/
+__pycache__/
