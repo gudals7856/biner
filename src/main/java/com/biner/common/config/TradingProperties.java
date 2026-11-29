@@ -84,6 +84,11 @@ public class TradingProperties {
     @Getter
     @Setter
     public static class Strategy {
+        // 전략 종류: dip(추세 중 눌림목 매수, 기존) / trend(종가 > SMA면 보유, 아래면 청산하는 추세추종)
+        // trend 는 아직 백테스트 전용입니다. (실거래 보호 주문의 고정 익절이 추세추종과 맞지 않음)
+        private String strategyType = "dip";
+        private int trendSmaPeriod = 50;                            // trend: 기준 SMA 기간 (매매 시간봉 기준)
+        private BigDecimal trendEntryPercent = new BigDecimal("0.5"); // trend: 진입 시 잔고 대비 증거금 비중
         // 진입 방식: indicator(지표 전략) / random(무작위 진입, 비교 기준선용)
         private String entryMode = "indicator";
         private double randomEntryProbability = 0.01; // random 모드: 무포지션 봉마다 진입할 확률
@@ -91,6 +96,10 @@ public class TradingProperties {
         private int minEntryScore = 2; // 진입 선택조건(골든크로스·RSI과매도·BB하단) 중 최소 충족 개수 (1~3)
         private boolean longTermSmaFilterEnabled = true; // 진입 시 종가 > 장기 SMA 필터
         private int longTermSmaPeriod = 200;
+        // 장기 추세(시장 국면) 필터: 상위 시간봉의 마감된 종가 > SMA(N) 일 때만 진입 (RegimeFilter)
+        private boolean regimeFilterEnabled = false;
+        private String regimeTimeframe = "1d";
+        private int regimeSmaPeriod = 200;
         private boolean bollingerTakeProfitEnabled = true; // 익절: BB 상단 밖에서 복귀
         private boolean rsiTakeProfitEnabled = false;      // 익절: RSI 과매수 이탈
         private boolean macdStopLossEnabled = false;       // 손절: MACD 데드크로스

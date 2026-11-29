@@ -57,12 +57,20 @@ trading:
     price-scale: 1    # 가격 소수점 자리수 (tickSize 0.1)
     quantity-scale: 3 # 수량 소수점 자리수 (stepSize 0.001)
   strategy:
+    strategy-type: dip # dip: 눌림목 매수(기존) / trend: 종가 > SMA면 보유하는 추세추종 (아직 백테스트 전용)
+    trend-sma-period: 50
+    trend-entry-percent: "0.5" # 투입 비중 50% (백테스트 비교 후 결정)
     entry-mode: indicator # indicator: 지표 전략 / random: 무작위 진입 (비교 기준선, 백테스트용)
     random-entry-probability: 0.01 # random 모드: 무포지션 봉마다 진입 확률
     random-seed: 42
     min-entry-score: 2 # 진입 선택조건 3개(골든크로스, RSI 과매도, BB 하단) 중 최소 충족 개수
     long-term-sma-filter-enabled: true # 진입 필수조건: 종가 > SMA(long-term-sma-period)
     long-term-sma-period: 200
+    # 장기 추세(시장 국면) 필터: 일봉 종가 > 일봉 SMA(N) 일 때만 진입. 하락장 롱 진입을 막습니다.
+    # 실거래에서 켜려면 DB candles 테이블에 해당 시간봉(regime-timeframe)이 최신으로 채워져 있어야 합니다.
+    regime-filter-enabled: false
+    regime-timeframe: "1d"
+    regime-sma-period: 200
     bollinger-take-profit-enabled: true # 익절: BB 상단 밖에서 안으로 복귀
     rsi-take-profit-enabled: false      # 익절: RSI 과매수 이탈
     macd-stop-loss-enabled: false       # 손절: MACD 데드크로스

@@ -48,6 +48,8 @@ public class StrategyEngine {
     private final PositionProvider positionProvider; // 환경에 맞는 구현체가 주입됩니다.
     private final BollingerStrategyFactory bollingerStrategyFactory;
     private final TradingProperties tradingProperties;
+    private final RegimeFilter regimeFilter;
+    private final org.springframework.core.env.Environment environment;
 
     // 백테스트 강제청산 판정용 유지증거금률 (바이낸스 BTCUSDT 최저 구간 0.4%)
     private static final BigDecimal MAINTENANCE_MARGIN_RATE = new BigDecimal("0.004");
@@ -74,7 +76,11 @@ public class StrategyEngine {
         // 1. 해당 심볼의 BarSeries를 가져오거나, 없으면 새로 생성합니다.
         BarSeries series = seriesMap.computeIfAbsent(symbol, k -> {
             BaseBarSeries newSeries = new BaseBarSeries(symbol + "_" + event.interval());
-            newSeries.setMaximumBarCount(tradingProperties.getGeneral().getMaxBarCount());
+            int maxBars = tradingProperties.getGeneral().getMaxBarCount();
+            if (isTrendStrategy()) {
+                maxBars = Math.max(maxBars, tradingProperties.getStrategy().getTrendSmaPeriod() + 1);
+            }
+            newSeries.setMaximumBarCount(maxBars);
             return newSeries;
         });
 
@@ -82,8 +88,9 @@ public class StrategyEngine {
         series.addBar(Ta4jConverter.convert(event));
 
         // 3. 지표 계산에 필요한 최소한의 캔들이 쌓일 때까지 대기합니다. (장기 SMA 기간, 최대 보관 개수 이내)
-        int requiredBars = Math.min(tradingProperties.getStrategy().getLongTermSmaPeriod(),
-                tradingProperties.getGeneral().getMaxBarCount());
+        int requiredBars = isTrendStrategy()
+                ? tradingProperties.getStrategy().getTrendSmaPeriod()
+                : Math.min(tradingProperties.getStrategy().getLongTermSmaPeriod(), tradingProperties.getGeneral().getMaxBarCount());
         if (series.getBarCount() < requiredBars) {
             log.info("캔들 데이터 수집 중... [{}]: {}/{}개", symbol, series.getBarCount(), requiredBars);
             return;
@@ -112,7 +119,22 @@ public class StrategyEngine {
      * 신규 포지션(LONG) 진입 조건을 '점수제'로 판단하여 매수 신호를 발생시킵니다.
      */
     private void handleNewPosition(String symbol, BarSeries series, CandleClosedEvent currentCandle) {
+        // 장기 추세(시장 국면) 필터: 하락 국면이면 어떤 진입도 하지 않습니다. (trading.strategy.regime-filter-enabled)
+        // 무작위 기준선에도 똑같이 적용하고, 진입 가능 봉만 세어서 '같은 국면 안에서' 진입 신호를 비교합니다.
+        if (!regimeFilter.isBullish(symbol, currentCandle.closeTime())) {
+            return;
+        }
         flatBarCount++;
+
+        // 추세추종: 종가가 SMA 위면 진입
+        if (isTrendStrategy()) {
+            if (isAboveTrendSma(series)) {
+                eventPublisher.publishEvent(new TradeSignal(symbol, TradeSignal.SignalType.LONG, currentCandle.close(),
+                        tradingProperties.getStrategy().getTrendEntryPercent(),
+                        "추세추종 진입: 종가 > SMA" + tradingProperties.getStrategy().getTrendSmaPeriod()));
+            }
+            return;
+        }
 
         // 비교 기준선: 지표와 무관하게 정해진 확률로 진입합니다. 청산 로직은 지표 전략과 동일합니다.
         if ("random".equalsIgnoreCase(tradingProperties.getStrategy().getEntryMode())) {
@@ -165,6 +187,15 @@ public class StrategyEngine {
      * 보유 중인 포지션에 대해 익절, 손절, 또는 물타기(DCA)를 결정합니다.
      */
     private void handleExistingPosition(Position position, BarSeries series, CandleClosedEvent currentCandle) {
+        // 추세추종: 종가가 SMA 아래로 내려오면 청산. 고정 손절/익절(OCO)과 지표 익절은 쓰지 않습니다.
+        if (isTrendStrategy()) {
+            if (!isAboveTrendSma(series)) {
+                createAndPublishExitSignal(position, currentCandle.close(),
+                        "추세 이탈: 종가 < SMA" + tradingProperties.getStrategy().getTrendSmaPeriod());
+            }
+            return;
+        }
+
         // 백테스트 모드인 경우 OCO 주문체결 체크 로직 강제 실행
         if (position.getSymbol().contains("BACKTEST")) {
             if (checkForMockOcoExit(position, currentCandle)) {
@@ -313,6 +344,30 @@ public class StrategyEngine {
     /**
      * 청산 신호(익절/손절) 객체를 생성하고 이벤트를 발행합니다.
      */
+    private boolean isTrendStrategy() {
+        return "trend".equalsIgnoreCase(tradingProperties.getStrategy().getStrategyType());
+    }
+
+    /** 마지막 종가가 SMA(trend-sma-period) 보다 위인지 */
+    private boolean isAboveTrendSma(BarSeries series) {
+        SMAIndicator sma = new SMAIndicator(new ClosePriceIndicator(series), tradingProperties.getStrategy().getTrendSmaPeriod());
+        return series.getLastBar().getClosePrice().isGreaterThan(sma.getValue(series.getEndIndex()));
+    }
+
+    /** 백테스트 워밍업이 끝나 실제 평가 기간이 시작될 때 호출합니다. (지표용 캔들은 유지) */
+    public void resetCounters() {
+        flatBarCount = 0;
+    }
+
+    /** trend 전략은 아직 실거래 경로(고정 익절 보호 주문)와 맞지 않으므로 백테스트에서만 허용합니다. */
+    @jakarta.annotation.PostConstruct
+    void validateStrategyType() {
+        if (isTrendStrategy() && !environment.matchesProfiles("backtest")) {
+            throw new IllegalStateException("trading.strategy.strategy-type=trend 는 아직 백테스트 전용입니다. "
+                    + "실거래 주문 경로(고정 익절 TAKE_PROFIT 보호 주문)를 추세추종에 맞게 바꾼 뒤에 사용하세요.");
+        }
+    }
+
     private void createAndPublishExitSignal(Position position, BigDecimal exitPrice, String reason) {
         TradeSignal.SignalType exitSignalType = (position.getSide() == Position.PositionSide.LONG)
                 ? TradeSignal.SignalType.CLOSE_LONG

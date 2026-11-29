@@ -14,3 +14,14 @@ backtest:
   timeframe: "5m" # 백테스트할 시간봉
   start-time: "2026-01-28T01:49:00Z"
   end-time: "9999-12-31T23:59:59Z"
+  fee-rate: 0.0004      # 체결 1회당 수수료 (시장가 테이커 가정)
+  slippage-rate: 0.0005 # 체결 1회당 슬리피지
+  # 신규 진입 방식: market(시장가) / limit(지정가). 청산은 항상 시장가(fee-rate + slippage-rate)로 계산합니다.
+  entry-order-type: market
+  limit-offset: 0.001     # 지정가 = 신호 봉 종가 x (1 - offset)
+  limit-expiry-bars: 3    # 이 봉 수 안에 미체결이면 취소
+  maker-fee-rate: 0.0002  # 지정가(메이커) 수수료
+  warmup-days: 0          # 시작 전 지표 계산용으로 흘려보낼 일수 (거래 결과에는 미포함)
+  market: futures         # futures: 펀딩비 차감 / spot: 펀딩비 없음 (수수료는 fee-rate 로 지정)
+  funding-symbol: BTCUSDT
+  default-funding-rate: 0.0001 # 펀딩 기록 이전 기간(2019-09 전)에 쓸 8시간당 펀딩비

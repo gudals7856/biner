@@ -32,15 +32,29 @@ public class ReplayEngine {
      * @param end       백테스트 종료 시간
      */
     public void runBacktest(String symbol, String timeframe, Instant start, Instant end) {
+        runBacktest(symbol, timeframe, start, start, end, () -> {});
+    }
+
+    /**
+     * 워밍업 구간을 포함해 리플레이합니다.
+     * warmupStart ~ start 구간의 캔들은 지표 계산용으로만 흘려보내고, start 에 도달하는 순간 onStart 를 호출합니다.
+     * (onStart 에서 모의 계좌를 초기화하면, 워밍업 중의 거래는 결과에 포함되지 않습니다)
+     */
+    public void runBacktest(String symbol, String timeframe, Instant warmupStart, Instant start, Instant end, Runnable onStart) {
         String backtestSymbol = symbol + "_BACKTEST";
-        log.info("{} ({}) 코인의 백테스트 시작. 기간: {} ~ {}", backtestSymbol, timeframe, start, end);
+        log.info("{} ({}) 코인의 백테스트 시작. 기간: {} ~ {} (워밍업 시작: {})", backtestSymbol, timeframe, start, end, warmupStart);
 
         // 1. 지정된 기간 동안의 캔들 데이터를 DB에서 가져옵니다.
-        List<Candle> historicalCandles = candleRepository.findBySymbolAndTimeframeAndOpenTimeBetween(symbol, timeframe, start, end);
+        List<Candle> historicalCandles = candleRepository.findBySymbolAndTimeframeAndOpenTimeBetween(symbol, timeframe, warmupStart, end);
         log.info("백테스트를 위해 {} 개의 캔들 데이터를 불러왔습니다.", historicalCandles.size());
 
         // 2. 불러온 캔들 데이터를 하나씩 순회하며 이벤트를 발행합니다.
+        boolean started = false;
         for (Candle candle : historicalCandles) {
+            if (!started && !candle.getOpenTime().isBefore(start)) {
+                onStart.run();
+                started = true;
+            }
             CandleClosedEvent event = new CandleClosedEvent(
                 backtestSymbol, // 백테스트용 심볼을 사용
                 candle.getOpenTime(),

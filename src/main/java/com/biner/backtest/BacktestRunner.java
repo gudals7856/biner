@@ -38,6 +38,10 @@ public class BacktestRunner implements CommandLineRunner {
     @Value("${backtest.end-time}")
     private String endTime;
 
+    // 시작 시각 이전 며칠치 캔들을 지표 계산용으로 먼저 흘려보냅니다. (예: 일봉 SMA200 이면 200 이상)
+    @Value("${backtest.warmup-days:0}")
+    private int warmupDays;
+
     @Override
     public void run(String... args) throws Exception {
         log.info("==================================================");
@@ -53,9 +57,15 @@ public class BacktestRunner implements CommandLineRunner {
         Instant end = Instant.parse(endTime);
 
         // 3. ReplayEngine을 사용하여 백테스트를 실행합니다.
-        replayEngine.runBacktest(symbol, timeframe, start, end);
+        //    워밍업 구간은 지표 계산에만 쓰고, 시작 시각에 모의 계좌와 집계를 초기화합니다.
+        Instant warmupStart = start.minus(java.time.Duration.ofDays(warmupDays));
+        replayEngine.runBacktest(symbol, timeframe, warmupStart, start, end, () -> {
+            mockExecutionService.reset();
+            strategyEngine.resetCounters();
+        });
 
-        // 4. 모든 리플레이가 끝난 후, 최종 결과 리포트를 출력합니다.
+        // 4. 모든 리플레이가 끝난 후, 열린 포지션을 정리하고 최종 결과 리포트를 출력합니다.
+        mockExecutionService.closeOpenPositionAtEnd();
         mockExecutionService.printReport();
         // 기계가 읽는 요약: 무포지션으로 진입을 검토한 봉 수 (기준선 진입 확률 계산용)
         System.out.println("FLATBARS|" + strategyEngine.getFlatBarCount());
