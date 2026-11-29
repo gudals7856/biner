@@ -19,7 +19,7 @@ import org.springframework.web.socket.client.standard.StandardWebSocketClient;
  * 실시간 매매 모드에서만 동작합니다. (backtest, dataloader 프로필에서는 연결하지 않음)
  */
 @Configuration
-@Profile("!backtest & !dataloader")
+@Profile("!backtest & !dataloader & !spot") // spot 프로필(현물 추세추종)에서는 선물 봇을 띄우지 않습니다
 @RequiredArgsConstructor
 public class MarketWebSocketConfig {
 

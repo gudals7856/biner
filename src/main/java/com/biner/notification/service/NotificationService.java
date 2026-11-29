@@ -64,6 +64,14 @@ public class NotificationService {
     }
 
     /**
+     * 일상적인 정보(일일 판단, 체결 결과)를 알립니다.
+     */
+    @Async("notificationTaskExecutor")
+    public void sendInfo(String message) {
+        sendMessage(message);
+    }
+
+    /**
      * 실제로 텔레그램 Bot API를 호출하여 메시지를 전송하는 private 메서드입니다.
      * @param text 전송할 메시지 본문
      */

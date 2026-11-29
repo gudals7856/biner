@@ -1,0 +1,23 @@
+# ===================================================================
+# 현물 일봉 추세추종 프로필 (spring.profiles.active=spot)
+# 이 프로필에서는 선물 봇(시세 웹소켓, 체결 스트림, 포지션 대조)을 띄우지 않습니다.
+#
+# 운영 순서 권장
+#   1) testnet + dry-run=true  : 판단과 알림만 확인
+#   2) testnet + dry-run=false : 실제 주문 흐름 확인 (https://testnet.binance.vision 에서 키 발급)
+#   3) 운영 url + 소액 + dry-run=false
+# ===================================================================
+spot-trend:
+  symbol: BTCUSDT
+  base-asset: BTC
+  quote-asset: USDT
+  sma-period: 100      # 백테스트 학습 기간에서 고르고 검증한 값
+  allocation: 0.5      # 진입 시 USDT 가용 잔고의 50%
+  dry-run: ${SPOT_TREND_DRY_RUN:true}
+  estimated-fee-rate: 0.001
+  # 추세 판단용 일봉은 항상 운영 거래소 공개 시세로 받습니다 (키 불필요). 주문은 아래 api.url 로 갑니다.
+  market-data-url: https://api.binance.com
+  api:
+    url: ${BINANCE_SPOT_API_URL:https://testnet.binance.vision}
+    key: ${BINANCE_SPOT_API_KEY:dummy}
+    secret: ${BINANCE_SPOT_API_SECRET:dummy}

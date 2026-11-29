@@ -30,7 +30,7 @@ import java.util.concurrent.CompletableFuture;
  */
 @Slf4j
 @Service
-@Profile("!backtest & !dataloader")
+@Profile("!backtest & !dataloader & !spot") // spot 프로필(현물 추세추종)에서는 선물 봇을 띄우지 않습니다
 @RequiredArgsConstructor
 public class BinanceUserDataStreamListener {
 
