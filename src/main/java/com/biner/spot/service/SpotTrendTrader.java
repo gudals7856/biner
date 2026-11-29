@@ -49,6 +49,15 @@ public class SpotTrendTrader {
     private final SpotTrendProperties props;
     private final NotificationService notifier;
 
+    /** 테스트용 강제 판단은 testnet 주문 주소에서만 허용합니다. */
+    @jakarta.annotation.PostConstruct
+    void validateTestOptions() {
+        if (!props.getTestForceTrend().isBlank() && !props.isTestnet()) {
+            throw new IllegalStateException("spot-trend.test-force-trend 는 testnet 에서만 쓸 수 있습니다. 현재 주문 주소: "
+                    + props.getApi().getUrl());
+        }
+    }
+
     /** 시작할 때 한 번 실행해, 꺼져 있던 동안 놓친 판단과 미확정 주문을 처리합니다. */
     @EventListener(ApplicationReadyEvent.class)
     public void onStartup() {
@@ -91,6 +100,11 @@ public class SpotTrendTrader {
         DailyClose last = closes.get(closes.size() - 1);
         BigDecimal sma = TrendRule.sma(prices, props.getSmaPeriod());
         boolean bullish = TrendRule.isAboveSma(prices, props.getSmaPeriod());
+        if (!props.getTestForceTrend().isBlank()) {
+            validateTestOptions(); // 실행 중 설정이 바뀌었을 경우까지 다시 확인
+            bullish = "bullish".equalsIgnoreCase(props.getTestForceTrend());
+            log.warn("⚠️ [testnet 테스트] 판단을 강제로 '{}' 로 지정합니다.", bullish ? "상승 추세" : "하락 추세");
+        }
         log.info("[{}] 일봉 종가 {} / SMA{} {} → {}", last.day(), last.close(), props.getSmaPeriod(),
                 sma.setScale(2, RoundingMode.HALF_UP), bullish ? "상승 추세" : "하락 추세");
 

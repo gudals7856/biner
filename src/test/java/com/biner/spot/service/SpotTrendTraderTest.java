@@ -237,6 +237,27 @@ class SpotTrendTraderTest {
     }
 
     @Test
+    void 테스트용_강제_판단은_운영_주소에서_시작을_거부한다() {
+        props.setTestForceTrend("bullish");
+        props.getApi().setUrl("https://api.binance.com");
+
+        assertThatThrownBy(() -> trader.validateTestOptions()).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void 테스트용_강제_판단은_testnet에서_SMA_대신_쓰인다() {
+        props.setTestForceTrend("bullish");
+        trader.validateTestOptions(); // 기본 주소는 testnet 이므로 통과
+        givenCloses(false); // 실제 판단은 하락
+        when(client.getFreeBalance("USDT")).thenReturn(new BigDecimal("1000"));
+        when(client.sendMarketOrder(any(), any(), any(), any(), any())).thenReturn(filled(BUY_ID, "0.009", "500", "0"));
+
+        trader.run();
+
+        verify(client).sendMarketOrder(SYMBOL, "BUY", new BigDecimal("500.00"), null, BUY_ID);
+    }
+
+    @Test
     void 금액이_최소주문금액보다_작으면_주문하지_않는다() {
         givenCloses(true);
         when(client.getFreeBalance("USDT")).thenReturn(new BigDecimal("8")); // 50% = 4 < 5

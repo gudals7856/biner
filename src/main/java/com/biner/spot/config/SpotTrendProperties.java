@@ -33,6 +33,16 @@ public class SpotTrendProperties {
      */
     private String marketDataUrl = "https://api.binance.com";
 
+    /**
+     * [testnet 전용 테스트] bullish / bearish 로 지정하면 SMA 판단 결과 대신 이 값을 씁니다. (나머지 주문 흐름은 그대로)
+     * 주문 주소(api.url)가 testnet 이 아니면 시작을 거부합니다.
+     */
+    private String testForceTrend = "";
+
+    public boolean isTestnet() {
+        return api.getUrl().contains("testnet.binance.vision");
+    }
+
     private Api api = new Api();
 
     @Getter
